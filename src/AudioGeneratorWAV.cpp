@@ -52,6 +52,10 @@ AudioGeneratorWAV::~AudioGeneratorWAV()
     }
   }
 }
+void AudioGeneratorWAV::setSoundFinishedCallback(SoundFinishedCallback callback)
+{
+  soundFinishedCallback = callback;
+}
 
 void AudioGeneratorWAV::SetLoop(bool loopSet)
 {
@@ -149,6 +153,9 @@ bool AudioGeneratorWAV::stop()
     delete file[fileReadPtr];
     file[fileReadPtr] = NULL;
     looping[fileReadPtr] = false;
+    if (soundFinishedCallback != nullptr){
+      soundFinishedCallback();
+    }
 
     fileReadPtr = fileReadPtr + 1 == fileCount ? 0 : fileReadPtr + 1;
     int nextFilePointer = fileReadPtr + 1 == fileCount ? 0 : fileReadPtr + 1;
