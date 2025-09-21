@@ -52,10 +52,6 @@ AudioGeneratorWAV::~AudioGeneratorWAV()
     }
   }
 }
-void AudioGeneratorWAV::setSoundFinishedCallback(SoundFinishedCallback callback)
-{
-  soundFinishedCallback = callback;
-}
 
 void AudioGeneratorWAV::SetLoop(bool loopSet)
 {
@@ -73,7 +69,7 @@ bool AudioGeneratorWAV::isLooping()
   return looping[fileReadPtr];
 }
 
-bool AudioGeneratorWAV::setNextFile(AudioFileSource *source, bool looping, bool overwriteLooping)
+bool AudioGeneratorWAV::setNextFile(AudioFileSource *source, bool looping, bool overwriteLooping, SoundFinishedCallback callback)
 {
   if (!source) {
     audioLogger->printf_P(PSTR("AudioGeneratorWAV::setNextFile: failed: invalid source\n"));
@@ -115,9 +111,13 @@ bool AudioGeneratorWAV::setNextFile(AudioFileSource *source, bool looping, bool 
     file[fileWritePtr]->close();
     delete file[fileWritePtr];
   }
+  if (soundFinishedCallback[fileWritePtr] != nullptr){
+    soundFinishedCallback[fileWritePtr] = nullptr;
+  }
 
   file[fileWritePtr] = source;
   this->looping[fileWritePtr] = looping;
+  soundFinishedCallback[fileWritePtr] = callback;
 
   fileWritePtr = fileWritePtr + 1 == fileCount ? 0 : fileWritePtr + 1;
 
@@ -153,8 +153,9 @@ bool AudioGeneratorWAV::stop()
     delete file[fileReadPtr];
     file[fileReadPtr] = NULL;
     looping[fileReadPtr] = false;
-    if (soundFinishedCallback != nullptr){
-      soundFinishedCallback();
+    if (soundFinishedCallback[fileReadPtr] != nullptr){
+      soundFinishedCallback[fileReadPtr]();
+      soundFinishedCallback[fileReadPtr] = nullptr;
     }
 
     fileReadPtr = fileReadPtr + 1 == fileCount ? 0 : fileReadPtr + 1;
@@ -184,6 +185,7 @@ bool AudioGeneratorWAV::stop()
     file[fileReadPtr]->close();
     delete file[fileReadPtr];
     file[fileReadPtr] = NULL;
+    soundFinishedCallback[fileReadPtr] = nullptr;
 
     return true;
   }

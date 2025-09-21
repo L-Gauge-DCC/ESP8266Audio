@@ -38,8 +38,7 @@ class AudioGeneratorWAV : public AudioGenerator
     void SetLoop(bool loopSet);
     void SetNextFileLoop(bool looping);
     bool isLooping();
-    bool setNextFile(AudioFileSource *source, bool looping, bool overwriteLooping=true);
-    void setSoundFinishedCallback(SoundFinishedCallback callback);
+    bool setNextFile(AudioFileSource *source, bool looping, bool overwriteLooping=true, SoundFinishedCallback callback=nullptr);
     bool NextFile();
 
   private:
@@ -60,7 +59,7 @@ class AudioGeneratorWAV : public AudioGenerator
     AudioFileSource *file[fileCount];
     int fileReadPtr;
     int fileWritePtr;
-    SoundFinishedCallback soundFinishedCallback;
+    SoundFinishedCallback soundFinishedCallback[fileCount];
     
     uint32_t availBytes;
     uint32_t fileBytes;
