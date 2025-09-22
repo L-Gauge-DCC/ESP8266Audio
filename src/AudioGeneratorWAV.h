@@ -23,14 +23,14 @@
 
 #include "AudioGenerator.h"
 
-typedef std::function<void ()> SoundFinishedCallback;
+typedef std::function<void ()> SoundStartedCallback;
 
 class AudioGeneratorWAV : public AudioGenerator
 {
   public:
     AudioGeneratorWAV();
     virtual ~AudioGeneratorWAV() override;
-    virtual bool begin(AudioFileSource *source, AudioOutput *output) override;
+    virtual bool begin(AudioFileSource *source, AudioOutput *output, SoundStartedCallback callback=nullptr);
     virtual bool loop() override;
     virtual bool stop() override;
     virtual bool isRunning() override;
@@ -38,7 +38,7 @@ class AudioGeneratorWAV : public AudioGenerator
     void SetLoop(bool loopSet);
     void SetNextFileLoop(bool looping);
     bool isLooping();
-    bool setNextFile(AudioFileSource *source, bool looping, bool overwriteLooping=true, SoundFinishedCallback callback=nullptr);
+    bool setNextFile(AudioFileSource *source, bool looping, bool overwriteLooping=true, SoundStartedCallback callback=nullptr);
     bool NextFile();
 
   private:
@@ -59,7 +59,7 @@ class AudioGeneratorWAV : public AudioGenerator
     AudioFileSource *file[fileCount];
     int fileReadPtr;
     int fileWritePtr;
-    SoundFinishedCallback soundFinishedCallback[fileCount];
+    SoundStartedCallback soundStartedCallback[fileCount];
     
     uint32_t availBytes;
     uint32_t fileBytes;
