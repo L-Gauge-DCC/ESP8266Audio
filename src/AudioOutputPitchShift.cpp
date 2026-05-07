@@ -85,8 +85,6 @@ bool AudioOutputPitchShift::ConsumeSample(int16_t sample[2])
   if (transitionSamples > 0) {
     pitchFactor += pitchStep;
     transitionSamples--;
-    
-    // Snap to target on last sample to avoid floating point drift
     if (transitionSamples == 0) {
       pitchFactor = targetPitchFactor;
     }
@@ -95,62 +93,55 @@ bool AudioOutputPitchShift::ConsumeSample(int16_t sample[2])
   // Store current sample
   currentSample[0] = sample[0];
   currentSample[1] = sample[1];
-  
-  // Advance phase by pitch factor
-  phase += pitchFactor;
-  
-  // Handle different cases based on pitch
-  if (pitchFactor >= 1.0) {
-    // Pitching up: may need to skip this sample or just pass it through
-    if (phase >= 1.0) {
-      // Time to output a sample
-      if (havePreviousSample && phase < 2.0) {
-        // Interpolate between previous and current
-        float frac = phase - 1.0;
-        int16_t outSample[2];
-        outSample[0] = interpolate(lastSample[0], currentSample[0], frac);
-        outSample[1] = interpolate(lastSample[1], currentSample[1], frac);
-        
-        if (!sink->ConsumeSample(outSample)) {
-          return false;
-        }
-      } else {
-        // Just use current sample
-        if (!sink->ConsumeSample(currentSample)) {
-          return false;
-        }
-      }
-      phase -= 1.0;
-    }
-    // else: skip this sample (pitch is high enough that we don't need it)
-    
-  } else {
-    // Pitching down: need to output multiple interpolated samples
-    while (phase < 1.0 && havePreviousSample) {
-      // Output interpolated sample between last and current
-      int16_t outSample[2];
-      outSample[0] = interpolate(lastSample[0], currentSample[0], phase);
-      outSample[1] = interpolate(lastSample[1], currentSample[1], phase);
-      
-      if (!sink->ConsumeSample(outSample)) {
+
+  if (!havePreviousSample) {
+    lastSample[0] = currentSample[0];
+    lastSample[1] = currentSample[1];
+    havePreviousSample = true;
+    phase = 0.0f;
+    return true;
+  }
+
+  if (pitchFactor >= 1.0f) {
+    // Speed up (pitch up): produce FEWER output samples than input samples.
+    // phase advances by 1/pitchFactor per input sample and we emit one
+    // output sample each time it crosses 1.0.  For pitchFactor=1.35 we emit
+    // ~74% as many samples as we receive, so the WAV drains faster → higher pitch.
+    phase += 1.0f / pitchFactor;
+    if (phase >= 1.0f) {
+      // Interpolation fraction within [lastSample, currentSample].
+      // At threshold (phase just reached 1.0) we are near currentSample (frac≈1).
+      // Deep past threshold (phase >> 1.0) we are near lastSample (frac≈0).
+      float frac = 1.0f - (phase - 1.0f) * pitchFactor;
+      if (frac < 0.0f) frac = 0.0f;
+      if (frac > 1.0f) frac = 1.0f;
+      int16_t out[2];
+      out[0] = interpolate(lastSample[0], currentSample[0], frac);
+      out[1] = interpolate(lastSample[1], currentSample[1], frac);
+      phase -= 1.0f;
+      if (!sink->ConsumeSample(out)) {
+        phase += 1.0f; // undo phase advance on back-pressure
         return false;
       }
-      
-      // Move forward by inverse of pitch (slower playback)
+    }
+    // else: skip this input sample — no output produced
+
+  } else {
+    // Slow down (pitch down): produce MORE output samples than input samples.
+    // phase tracks where in [lastSample, currentSample] the next output falls.
+    // It is carried over from the previous call.
+    while (phase < 1.0f) {
+      int16_t out[2];
+      out[0] = interpolate(lastSample[0], currentSample[0], phase);
+      out[1] = interpolate(lastSample[1], currentSample[1], phase);
+      if (!sink->ConsumeSample(out)) return false;
       phase += pitchFactor;
     }
-    
-    // Reset phase for next sample
-    if (phase >= 1.0) {
-      phase -= 1.0;
-    }
+    phase -= 1.0f; // carry remainder into next input interval
   }
-  
-  // Store for next interpolation
+
   lastSample[0] = currentSample[0];
   lastSample[1] = currentSample[1];
-  havePreviousSample = true;
-  
   return true;
 }
 
