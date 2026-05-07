@@ -44,13 +44,20 @@ AudioGeneratorWAV::~AudioGeneratorWAV()
     buff = NULL;
   }
 
+  // Clean up queued files (safe: they're different from current file)
   for (int i=0;i<2;i++){
-    if (NextFile(i)){
+    if (nextFile[i]){
+      nextFile[i]->close();
       delete nextFile[i];
+      nextFile[i] = NULL;
     }
   }
+  
+  // Clean up current file
   if (file != NULL){
+    file->close();
     delete file;
+    file = NULL;
   }
 }
 
@@ -71,13 +78,20 @@ bool AudioGeneratorWAV::isLooping()
 
 bool AudioGeneratorWAV::setNextFile(AudioFileSource *source, bool looping)
 {
-  if (!NextFile()){
-    setNextFile(source, 0, looping);
-  } else {
-    setNextFile(source, 1, looping);
+  if (!source) {
+    audioLogger->printf_P(PSTR("AudioGeneratorWAV::setNextFile: invalid source\n"));
+    return false;
   }
-
-  return true;
+  
+  // Fill first available slot to avoid gaps
+  if (!nextFile[0]){
+    return setNextFile(source, 0, looping);
+  } else if (!nextFile[1]) {
+    return setNextFile(source, 1, looping);
+  } else {
+    audioLogger->printf_P(PSTR("AudioGeneratorWAV::setNextFile: queue full (max 2 files)\n"));
+    return false;
+  }
 }
 
 bool AudioGeneratorWAV::setNextFile(AudioFileSource *source, int index, bool looping)
@@ -86,10 +100,24 @@ bool AudioGeneratorWAV::setNextFile(AudioFileSource *source, int index, bool loo
     audioLogger->printf_P(PSTR("AudioGeneratorWAV::setNextFile: failed: invalid source\n"));
     return false;
   }
+  
+  if (index < 0 || index > 1) {
+    audioLogger->printf_P(PSTR("AudioGeneratorWAV::setNextFile: invalid index %d (must be 0 or 1)\n"), index);
+    return false;
+  }
+  
+  // Prevent double-delete: don't allow setting current file as next
+  if (source == file) {
+    audioLogger->printf_P(PSTR("AudioGeneratorWAV::setNextFile: cannot queue currently playing file\n"));
+    return false;
+  }
+  
+  // Clean up existing file in this slot
   if (nextFile[index] != NULL){
     nextFile[index]->close();
     delete nextFile[index];
   }
+  
   nextFile[index] = source;
   nextLooping[index] = looping;
 
@@ -117,53 +145,94 @@ bool AudioGeneratorWAV::NextFile(int index)
 bool AudioGeneratorWAV::stop()
 {
   if (!running) return true;
+  
   if (looping){
     // Restart file 
     if (!file->seek(file->getSize() - fileBytes, SEEK_SET)){
-      audioLogger->println("seek failed");
+      audioLogger->printf_P(PSTR("AudioGeneratorWAV::stop: seek failed on loop, stopping\n"));
+      running = false;
+      return true;
     }
     availBytes = fileBytes;
-
-    return false;
+    buffPtr = 0;
+    buffLen = 0;
+    return false; // Keep running
+    
   } else if (NextFile()){
-    // Start next file 
-    file->close();
-    delete file;
+    // Transition to next file
+    AudioFileSource *oldFile = file;
+    
+    // Save current audio format for validation
+    uint16_t oldChannels = channels;
+    uint32_t oldSampleRate = sampleRate;
+    uint16_t oldBitsPerSample = bitsPerSample;
+    
+    // Set up next file
     file = nextFile[0];
     looping = nextLooping[0];
+    
+    // Shift queue
     nextFile[0] = nextFile[1];
     nextLooping[0] = nextLooping[1];
     nextFile[1] = NULL;
     nextLooping[1] = false;
 
     if (!file->isOpen()) {
-      audioLogger->printf_P(PSTR("AudioGeneratorWAV::stop: file not open\n"));
-      return false;
+      audioLogger->printf_P(PSTR("AudioGeneratorWAV::stop: next file not open\n"));
+      file = oldFile; // Restore old file
+      running = false;
+      return true;
     } 
 
-    if (buff){
-      free(buff);
-      buff = NULL;
-    }
+    // Read new WAV header
     if (!ReadWAVInfo()) {
-      audioLogger->printf_P(PSTR("AudioGeneratorWAV::stop: failed during ReadWAVInfo\n"));
-      return false;
+      audioLogger->printf_P(PSTR("AudioGeneratorWAV::stop: failed reading next WAV info\n"));
+      file = oldFile;
+      running = false;
+      return true;
     }
-    return false;
+    
+    // Validate format compatibility and reconfigure output if needed
+    if (oldChannels != channels || oldSampleRate != sampleRate || oldBitsPerSample != bitsPerSample) {
+      audioLogger->printf_P(PSTR("AudioGeneratorWAV: Format change detected - Ch:%d->%d Rate:%d->%d Bits:%d->%d\n"),
+                           oldChannels, channels, oldSampleRate, sampleRate, oldBitsPerSample, bitsPerSample);
+      
+      if (!output->SetRate(sampleRate)) {
+        audioLogger->printf_P(PSTR("AudioGeneratorWAV::stop: failed to SetRate on transition\n"));
+      }
+      if (!output->SetBitsPerSample(bitsPerSample)) {
+        audioLogger->printf_P(PSTR("AudioGeneratorWAV::stop: failed to SetBitsPerSample on transition\n"));
+      }
+      if (!output->SetChannels(channels)) {
+        audioLogger->printf_P(PSTR("AudioGeneratorWAV::stop: failed to SetChannels on transition\n"));
+      }
+    }
+    
+    // Clean up old file (safe: we've already switched to new file)
+    oldFile->close();
+    delete oldFile;
+    
+    return false; // Keep running with new file
+    
   } else {
+    // Actually stop playback
     output->flush();
     running = false;
     looping = false;
     nextLooping[0] = false;
     nextLooping[1] = false;
+    
     if (buff){
       free(buff);
       buff = NULL;
     }
+    
     // output->stop();
-    file->close();
-    delete file;
-    file = NULL;
+    if (file) {
+      file->close();
+      delete file;
+      file = NULL;
+    }
 
     return true;
   }
@@ -207,18 +276,31 @@ bool AudioGeneratorWAV::loop()
   {
     if (bitsPerSample == 8) {
       uint8_t l, r;
-      if (!GetBufferedData(1, &l)) stop();
+      if (!GetBufferedData(1, &l)) {
+        if (stop()) goto done; // Actually stopped
+        // File transitioned, reset buffer and continue
+        continue;
+      }
       if (channels == 2) {
-        if (!GetBufferedData(1, &r)) stop();
+        if (!GetBufferedData(1, &r)) {
+          if (stop()) goto done;
+          continue;
+        }
       } else {
         r = 0;
       }
       lastSample[AudioOutput::LEFTCHANNEL] = l;
       lastSample[AudioOutput::RIGHTCHANNEL] = r;
     } else if (bitsPerSample == 16) {
-      if (!GetBufferedData(2, &lastSample[AudioOutput::LEFTCHANNEL])) stop();
+      if (!GetBufferedData(2, &lastSample[AudioOutput::LEFTCHANNEL])) {
+        if (stop()) goto done;
+        continue;
+      }
       if (channels == 2) {
-        if (!GetBufferedData(2, &lastSample[AudioOutput::RIGHTCHANNEL])) stop();
+        if (!GetBufferedData(2, &lastSample[AudioOutput::RIGHTCHANNEL])) {
+          if (stop()) goto done;
+          continue;
+        }
       } else {
         lastSample[AudioOutput::RIGHTCHANNEL] = 0;
       }
@@ -383,16 +465,15 @@ bool AudioGeneratorWAV::ReadWAVInfo()
   availBytes = u32;
   fileBytes = u32;
 
-  // Now set up the buffer or fail
-  if (buff != NULL){
-    free(buff);
-    buff = NULL;
-  }
-  buff = reinterpret_cast<uint8_t *>(malloc(buffSize));
+  // Set up buffer - only reallocate if needed
+  if (!buff) {
+    buff = reinterpret_cast<uint8_t *>(malloc(buffSize));
     if (!buff) {
-    audioLogger->printf_P(PSTR("AudioGeneratorWAV::ReadWAVInfo: cannot read WAV, failed to set up buffer \n"));
-    return false;
-  };
+      audioLogger->printf_P(PSTR("AudioGeneratorWAV::ReadWAVInfo: cannot read WAV, failed to allocate buffer \n"));
+      return false;
+    }
+  }
+  // Reset buffer pointers for new file
   buffPtr = 0;
   buffLen = 0;
 

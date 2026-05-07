@@ -62,6 +62,12 @@ class AudioOutputMixer : public AudioOutput
     AudioOutputMixerStub *NewInput(); // Get a new stub to pass to a generator
     AudioOutputMixerStub *NewInput(int id);
 
+    // Constant-power crossfade: fade fromId out and toId in over durationSamples output samples.
+    // Uses gain curves sqrt(1-t) / sqrt(t) so that the sum of squared gains equals 1 throughout.
+    void CrossfadeTo(int fromId, int toId, uint32_t durationSamples);
+    bool IsCrossfading() const { return crossfading; }
+    float GetCrossfadeProgress() const;
+
   // Stub called functions
   friend class AudioOutputMixerStub;
   private:
@@ -84,6 +90,17 @@ class AudioOutputMixer : public AudioOutput
     bool stubRunning[maxStubs];
     int16_t writePtr[maxStubs]; // Array of pointers for allocated stubs
     int16_t readPtr;
+
+    // Per-stub crossfade gain multiplier (independent of the stub's own SetGain).
+    // Range [0.0, 1.0].  Initialised to 1.0 for every slot.
+    float crossfadeGain[maxStubs];
+
+    // Crossfade state
+    bool crossfading;
+    int  crossfadeFromId;
+    int  crossfadeToId;
+    uint32_t crossfadeTotalSamples;
+    uint32_t crossfadeCurrentSample;
 };
 
 #endif

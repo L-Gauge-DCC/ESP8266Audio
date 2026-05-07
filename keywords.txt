@@ -30,3 +30,4 @@ AudioOutputSPIFFSWAV	KEYWORD1
 AudioOutputMixer	KEYWORD1
 AudioOutputMixerStub	KEYWORD1
 AudioOutputSPDIF	KEYWORD1
+AudioOutputPitchShift	KEYWORD1

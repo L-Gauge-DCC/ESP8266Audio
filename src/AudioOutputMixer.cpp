@@ -19,6 +19,7 @@
 */
 
 #include <Arduino.h>
+#include <math.h>
 #include "AudioOutputMixer.h"
 
 AudioOutputMixerStub::AudioOutputMixerStub(AudioOutputMixer *sink, int id) : AudioOutput()
@@ -77,10 +78,16 @@ AudioOutputMixer::AudioOutputMixer(int buffSizeSamples, AudioOutput *dest) : Aud
     stubAllocated[i] = false;
     stubRunning[i] = false;
     writePtr[i] = 0;
+    crossfadeGain[i] = 1.0f;
   }
   readPtr = 0;
   sink = dest;
   sinkStarted = false;
+  crossfading = false;
+  crossfadeFromId = 0;
+  crossfadeToId = 0;
+  crossfadeTotalSamples = 0;
+  crossfadeCurrentSample = 0;
 }
 
 AudioOutputMixer::~AudioOutputMixer()
@@ -164,6 +171,7 @@ AudioOutputMixerStub *AudioOutputMixer::NewInput()
       stubAllocated[i] = true;
       stubRunning[i] = false;
       writePtr[i] = readPtr; // TODO - should it be 1 before readPtr?
+      crossfadeGain[i] = 1.0f;
       AudioOutputMixerStub *stub = new AudioOutputMixerStub(this, i);
       return stub;
     }
@@ -177,6 +185,7 @@ AudioOutputMixerStub *AudioOutputMixer::NewInput(int id)
     stubAllocated[id] = true;
     stubRunning[id] = false;
     writePtr[id] = readPtr; // TODO - should it be 1 before readPtr?
+    crossfadeGain[id] = 1.0f;
     AudioOutputMixerStub *stub = new AudioOutputMixerStub(this, id);
     return stub;
   
@@ -227,6 +236,22 @@ bool AudioOutputMixer::loop()
       leftAccum[readPtr] = 0;
       rightAccum[readPtr] = 0;
       readPtr = (readPtr + 1) % buffSize;
+
+      // Advance constant-power crossfade one output sample at a time
+      if (crossfading) {
+        crossfadeCurrentSample++;
+        if (crossfadeCurrentSample >= crossfadeTotalSamples) {
+          // Crossfade complete: snap to final values
+          crossfadeGain[crossfadeFromId] = 0.0f;
+          crossfadeGain[crossfadeToId]   = 1.0f;
+          crossfading = false;
+        } else {
+          float t = (float)crossfadeCurrentSample / (float)crossfadeTotalSamples;
+          // Constant-power: gain_from² + gain_to² = (1-t) + t = 1
+          crossfadeGain[crossfadeFromId] = sqrtf(1.0f - t);
+          crossfadeGain[crossfadeToId]   = sqrtf(t);
+        }
+      }
     }
   } while (avail);
   return true;
@@ -242,8 +267,10 @@ bool AudioOutputMixer::ConsumeSample(int16_t sample[2], int id)
     return false;
   }
 
-  leftAccum[writePtr[id]] += sample[LEFTCHANNEL];
-  rightAccum[writePtr[id]] += sample[RIGHTCHANNEL];
+  // Apply per-stub crossfade gain (constant-power crossfade multiplier)
+  float g = crossfadeGain[id];
+  leftAccum[writePtr[id]]  += (int32_t)(sample[LEFTCHANNEL]  * g);
+  rightAccum[writePtr[id]] += (int32_t)(sample[RIGHTCHANNEL] * g);
   writePtr[id] = nextWritePtr;
   return true;
 }
@@ -258,4 +285,29 @@ bool AudioOutputMixer::isStubRunning(int id){
   return stubRunning[id];
 }
 
+void AudioOutputMixer::CrossfadeTo(int fromId, int toId, uint32_t durationSamples)
+{
+  if (durationSamples == 0) {
+    // Instant cut
+    crossfadeGain[fromId] = 0.0f;
+    crossfadeGain[toId]   = 1.0f;
+    crossfading = false;
+    return;
+  }
+  crossfadeFromId       = fromId;
+  crossfadeToId         = toId;
+  crossfadeTotalSamples = durationSamples;
+  crossfadeCurrentSample = 0;
+  // Set initial constant-power gains for t=0
+  crossfadeGain[fromId] = 1.0f;
+  crossfadeGain[toId]   = 0.0f;
+  crossfading = true;
+}
 
+float AudioOutputMixer::GetCrossfadeProgress() const
+{
+  if (!crossfading || crossfadeTotalSamples == 0) {
+    return crossfading ? 0.0f : 1.0f;
+  }
+  return (float)crossfadeCurrentSample / (float)crossfadeTotalSamples;
+}

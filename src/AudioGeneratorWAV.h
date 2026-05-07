@@ -32,14 +32,25 @@ class AudioGeneratorWAV : public AudioGenerator
     virtual bool loop() override;
     virtual bool stop() override;
     virtual bool isRunning() override;
+    
+    // Buffer configuration
     void SetBufferSize(int sz) { buffSize = sz; }
+    
+    // Looping control
     void SetLoop(bool loopSet);
     void SetLoop(bool loopSet, int index);
     bool isLooping();
+    
+    // Seamless multi-file playback queue (max 2 files)
+    // Returns false if queue is full or source is invalid
     bool setNextFile(AudioFileSource *source, bool looping);
     bool setNextFile(AudioFileSource *source, int index, bool looping);
-    bool NextFile();
-    bool NextFile(int index);
+    
+    // Queue status queries
+    bool NextFile();           // True if any file is queued
+    bool NextFile(int index);  // True if specific slot (0 or 1) has a file
+    int getQueueSize() { return (nextFile[0] ? 1 : 0) + (nextFile[1] ? 1 : 0); }
+    bool isQueueFull() { return nextFile[0] && nextFile[1]; }
 
   private:
     bool ReadU32(uint32_t *dest) { return file->read(reinterpret_cast<uint8_t*>(dest), 4); }
