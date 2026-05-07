@@ -23,12 +23,14 @@
 
 #include "AudioGenerator.h"
 
+typedef std::function<void ()> SoundStartedCallback;
+
 class AudioGeneratorWAV : public AudioGenerator
 {
   public:
     AudioGeneratorWAV();
     virtual ~AudioGeneratorWAV() override;
-    virtual bool begin(AudioFileSource *source, AudioOutput *output) override;
+    virtual bool begin(AudioFileSource *source, AudioOutput *output, SoundStartedCallback callback=nullptr);
     virtual bool loop() override;
     virtual bool stop() override;
     virtual bool isRunning() override;
@@ -38,24 +40,15 @@ class AudioGeneratorWAV : public AudioGenerator
     
     // Looping control
     void SetLoop(bool loopSet);
-    void SetLoop(bool loopSet, int index);
+    void SetNextFileLoop(bool looping);
     bool isLooping();
-    
-    // Seamless multi-file playback queue (max 2 files)
-    // Returns false if queue is full or source is invalid
-    bool setNextFile(AudioFileSource *source, bool looping);
-    bool setNextFile(AudioFileSource *source, int index, bool looping);
-    
-    // Queue status queries
-    bool NextFile();           // True if any file is queued
-    bool NextFile(int index);  // True if specific slot (0 or 1) has a file
-    int getQueueSize() { return (nextFile[0] ? 1 : 0) + (nextFile[1] ? 1 : 0); }
-    bool isQueueFull() { return nextFile[0] && nextFile[1]; }
+    bool setNextFile(AudioFileSource *source, bool looping, bool overwriteLooping=true, SoundStartedCallback callback=nullptr);
+    bool NextFile();
 
   private:
-    bool ReadU32(uint32_t *dest) { return file->read(reinterpret_cast<uint8_t*>(dest), 4); }
-    bool ReadU16(uint16_t *dest) { return file->read(reinterpret_cast<uint8_t*>(dest), 2); }
-    bool ReadU8(uint8_t *dest) { return file->read(reinterpret_cast<uint8_t*>(dest), 1); }
+    bool ReadU32(uint32_t *dest) { return file[fileReadPtr]->read(reinterpret_cast<uint8_t*>(dest), 4); }
+    bool ReadU16(uint16_t *dest) { return file[fileReadPtr]->read(reinterpret_cast<uint8_t*>(dest), 2); }
+    bool ReadU8(uint8_t *dest) { return file[fileReadPtr]->read(reinterpret_cast<uint8_t*>(dest), 1); }
     bool GetBufferedData(int bytes, void *dest);
     bool ReadWAVInfo();
 
@@ -65,9 +58,12 @@ class AudioGeneratorWAV : public AudioGenerator
     uint16_t channels;
     uint32_t sampleRate;
     uint16_t bitsPerSample;
-    bool looping;
-    AudioFileSource *nextFile[2];
-    bool nextLooping[2];
+    static const int fileCount = 10;
+    bool looping[fileCount];
+    AudioFileSource *file[fileCount];
+    int fileReadPtr;
+    int fileWritePtr;
+    SoundStartedCallback soundStartedCallback[fileCount];
     
     uint32_t availBytes;
     uint32_t fileBytes;
