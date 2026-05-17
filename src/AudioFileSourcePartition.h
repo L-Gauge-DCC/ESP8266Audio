@@ -65,6 +65,8 @@ public:
   virtual bool     isOpen()                       override;
   virtual uint32_t getSize()                      override;
   virtual uint32_t getPos()                       override;
+  // Each sound has a unique partition offset; use it as identity for setNextFile dedup.
+  virtual const void* getFilePointer()            override { return (const void*)(uintptr_t)_offset; }
 
 private:
   AudioFileSourcePartition(uint32_t partitionOffset, uint32_t size);
