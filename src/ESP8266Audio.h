@@ -16,6 +16,9 @@
 #include "AudioFileSourceSPIFFS.h"
 #include "AudioFileSourceSPIRAMBuffer.h"
 #include "AudioFileSourceSTDIO.h"
+#ifdef ESP32
+#include "AudioFileSourcePartition.h"
+#endif
 
 // Misc. plumbing
 #include "AudioFileStream.h"
